@@ -22,6 +22,10 @@ class LedgerTest(unittest.TestCase):
         self.m=self.cli(self.a,"建立账单","--title","测试项目")["active"]
 
     def cli(self,root,*args,fail=False):
+        if args[0]=="建立账单" and not (root/"ledger.json").exists():
+            args+=("--brief","测试项目需要保存可复现的工作进展、校验文件，并验证恢复。")
+        elif args[0] in ("建立账单","接入账单","刷新账单"):
+            args+=("--brief-review","本次测试进展符合既定交付范围")
         result=subprocess.run([sys.executable,str(CLI),"--agent",root.name,
                                "--root",str(root),*map(str,args)],capture_output=True,text=True)
         if fail:
