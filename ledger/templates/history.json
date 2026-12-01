@@ -1,0 +1,17 @@
+{
+  "roots": ["example:design-review"],
+  "sources": {
+    "example:design-review": {
+      "file": "history-example.md",
+      "kind": "IMPORTED",
+      "summary": "教学示例：确定先做离线交接",
+      "context": {
+        "证据定位": ["history-example.md 的消息 1"],
+        "决策及理由": ["接收方离线，先传文件包"],
+        "缺失项": ["被引用的旧讨论原文"]
+      },
+      "tasks": {"T21425f616e2e43c496915280d0d0f172": "验证离线交接 · 待办"},
+      "refs": ["example:earlier-discussion"]
+    }
+  }
+}
