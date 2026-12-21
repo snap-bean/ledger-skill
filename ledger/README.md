@@ -1,59 +1,83 @@
-# Ledger Skill 1.1 · 安装与使用
+# Ledger Skill 2.0 rc2
 
-把完整 ZIP 解压到本地。支持技能目录的宿主可将整个 `ledger/` 放入其技能目录并重新加载。例如 Codex 用户可放到 `~/.codex/skills/ledger/`，在新会话中用 `$ledger` 调用。其他智能体可加载 SKILL.md 和通用协议，并将 Python 脚本作为本地工具。没有技能加载器也能直接运行脚本。安装与实际账本分开，升级工具时保留项目账本。
+解压后把整个 `ledger/` 放入宿主技能目录，或直接从该目录运行脚本。Python 3.9+，仅依赖标准库。项目数据与技能分开。已安装旧版时先在独立位置试用本包，原始 1.x 账本可以继续使用旧工具。
 
-需要 Python 3.9 或更新版本，仅用标准库。下列命令从解压后的 ledger 目录运行。Windows 使用可用的 `py -3` 替换 `python3`。全局参数写在中文命令前，路径含空格时加双引号。每一个项目使用专用账单目录，每个执行者传入稳定的 `--agent` 名称。
+## 五个动作
 
-## 用自然语言交接一次
+| 用户可以说 | 结果 |
+|---|---|
+| 建立 SPI，交付离线可打开的页面 | 建项目并登记本机标签 |
+| 建立 SPI/页面，负责首页 | 在已有父节点下添加模块，无层级数限制，路径最长 240 字符 |
+| 接入 SPI/页面 | 取得本模块工作摘要，旧会话继续工作 |
+| 迁移 SPI/页面 | 生成一次性本机交接口令，接入时转移该节点负责人 |
+| 迁移 SPI 到另一台电脑 | 将当前整棵树保存为可校验的 ZIP |
+| 整合 SPI | 用本机当前已提交的一组版本组装成品 |
+| 查看 SPI/页面 | 查看该节点及全部后代的对话状态、更新时间和待批事项 |
+| 查看 | 列出本机项目入口 |
 
-1. 在电脑 A 对智能体 M 说“建立账单，目标是交付产品设计”。之后正常工作。让 M 将已确定的约束、待办和设计文件记入对应版本。
-2. 说“同步账单，生成离线交接包”。将**项目离线包**交给电脑 B。两端各自持有本工具。
-3. 在 B 对智能体 N 说“同步账单，导入这个包”，再说“接入账单，接着 M 最后保存的设计做”。N 应复述接续的任务、版本及下一步。N 的新成果仍使用原任务号。
-4. B 导出新包，A 导入。说“查看账单，两边各做了什么”。出现分歧时可以浏览双方版本。在决定采用的内容后说“刷新账单”，即可保存这次正式汇总。
+根、子、孙节点共用以上规则。路径区分大小写。首次建立用简单标签。对话已接入时可以只说动词，由智能体补全当前节点。没有唯一目标时先核对路径。
 
-## 直接运行
+## 版本与回退
 
-```sh
-python3 scripts/ledger.py --root ./book-A --agent M 建立账单 --title 产品设计 --brief "为离线评审者交付可携带的设计稿，以能在另一台电脑恢复原稿并核对范围为完成标准"
-python3 scripts/ledger.py --root ./book-A --agent M 接入账单 --brief-review "已核对交付范围，本轮仍按原设计执行" --note 确认交付范围 --task "new=设计中" --context templates/context.json
-python3 scripts/ledger.py --root ./book-A 查看账单
-python3 scripts/ledger.py --root ./book-A --agent M 同步账单 --export 交接-01.zip
-python3 scripts/ledger.py --root ./book-B --agent N 同步账单 --import 交接-01.zip
-```
+台账按修改自动保留历史。可以说“将 SPI 记为联调前”“查看 SPI 的历史”“整合 SPI 联调前的成品”或“将 SPI 回退到联调前”。原工作文件保持不变。操作范围、只读预览、撤销和回退授权见[历史与回退](references/history.md)。
 
-以上可以直接试运行，context.json 是示范内容，实际项目请先填写。接入输出的 chat、version 和 tasks 键分别是对话号、版本号及任务号。以下尖括号表示替换为真实值。
+**从 rc1 升级**　用原负责人执行 `迁移 项目 --remote 交接.zip`。在新工具中用 `--home 全新注册目录 --root 全新账本目录 接入 交接.zip`。后续沿用新的 --home 或设置 LEDGER_HOME。rc2 的目录与包格式为 3，rc1 格式 2 的原账本只供查询、整合和打包。rc1 不认识封存节点，禁止混写。技能版本和数据格式号分别演进。
 
-```sh
-python3 scripts/ledger.py --root ./book-B --agent N 接入账单 --brief-review "本轮接续设计交付，验收标准沿用原说明" --base "<A的版本号>" --note 接手设计
-python3 scripts/ledger.py --root ./book-B --agent N 接入账单 --brief-review "本轮接续设计交付，验收标准沿用原说明" --chat "<B的对话号>" --base "<B刚加载的版本号>" --note 设计定稿 --task "<任务号>=已完成" --file "成果/设计.md=./设计.md"
-python3 scripts/ledger.py --root ./book-B 查看账单 --search 设计定稿
-python3 scripts/ledger.py --root ./book-B 查看账单 --version "<任意V或M编号>"
-python3 scripts/ledger.py --root ./book-B --agent N 刷新账单 --brief-review "本次汇总与原范围一致" --authorization "本轮用户指令：刷新账单"
-python3 scripts/ledger.py --root ./book-B --agent N 恢复账单 --version "<旧版本号>" --to ./从旧版继续
-```
+## 试用
 
-恢复结果的 book 为新账单目录。使用返回的 branches 中对应 chat 和 version 继续接入。files 目录按对话隔离各版本的成果。查看任意历史版本会列出文件逻辑路径和可校验的摘要。读取单个文件字节也可直接按数据格式解码 blobs。
-
-**已有长对话**　从当前对话开始，读取有权限的导出资料，把原文放在清单目录内。按 templates/history.json 填写 roots、sources、refs 和证据文件路径。首次执行 `建立账单 --brief "项目整体说明" --history 清单.json`；之后用 --brief-review 填写本次复核的结论，或用 --brief 和 --brief-base 提交完善后的整体说明。示范清单配有标注为示例的小段原文，另有一个刻意缺失的引用，可在独立测试目录试用。对同一历史对话有多份有明确顺序的真实存档时，按时间先后逐次导入清单，保持来源标识一致，保留每份真实证据。未经保存的中间状态只能通过带证据的重建记录表达。
-
-**冲突与接续**　同一对话的并行头出现在 heads。确认两版后，用 `接入账单 --brief-review "已核对本次合并范围" --chat C… --base V甲 --merge-parent V乙` 新建合并版。文件和上下文默认继承甲；采用乙的内容时用 --file、--context 和 --drop 明确写入。跨对话合作用 --dep V乙，并用 --task 记录已经决定的任务结果。合并后复查 heads、tasks 和 conflicts。单纯刷新总账单会如实收录待决分歧。
-
-**完整性交付**　运行 `python3 -m unittest discover -s tests -v` 可复测。安装包的 MANIFEST.sha256 按相对路径记录每份交付文件的 SHA-256（清单自身除外）。项目离线包只用于项目内数据同步。每次导出选用新的文件名。
-
-**规模与权限**　此版按完整项目读写 JSON，适合少量至中等规模文档。离线包 bundle.json 展开上限为 256 MiB，含 Base64 文件数据。二进制快照、对话、历史版本及旧成果均随整包传递，接收者需要获准读取整个项目。完整性摘要用于发现损坏；来源身份依赖可信传输、用户和宿主权限。自动维护需要智能体在当前轮实际运行工具，关闭对话后没有后台监听。测试环境和结果见验证报告。
-
-## 1.1 可视化总览
-
-解压 1.1 后加载新版 SKILL.md。在项目对话里说“查看账单”，即可获得本机当前项目的离线 HTML。运行 `查看账单 --html` 会在账本旁更新固定的“账本名-项目总览.html”。也可指定新的文件名保存一份独立副本：
+下列示例从技能目录执行。全局选项放在动词之前。每个不同的 --source 代表一个独立对话。智能体默认用宿主提供的 CODEX_THREAD_ID。原生 CLI 始终写完整路径。
 
 ```sh
-python3 scripts/ledger.py --root ./book-A 查看账单 --html ./项目总览-01.html
+python3 -B scripts/ledger.py --source A 建立 Demo --goal "离线打开首页" --entry index.html --require theme.css
+python3 -B scripts/ledger.py --source A 建立 Demo/页面 --goal "交付引用 theme.css 的首页"
+python3 -B scripts/ledger.py --source A 建立 Demo/样式 --goal "交付主题样式"
+python3 -B scripts/ledger.py --source B 接入 Demo/页面
+python3 -B scripts/ledger.py --source C 接入 Demo/样式
 ```
 
-按正式历史快照查看时加 `--version M编号`。页面可展开历史记录、点击来源版本，并保留并行成果和分歧。详见 [总览文件设计](references/overview.md)。
+将下方 V页面、V样式替换为各自实际读到的 base。成果路径以最终成品目录为基准。例如来源文件在两个不同工程中，成品中仍可放在同一目录。
 
-## 首次说明与持续修订
+```sh
+python3 -B scripts/ledger.py --source B 接入 Demo/页面 --base V页面 --state 已完成 --note "首页就绪" --file index.html=./web/index.html
+python3 -B scripts/ledger.py --source C 接入 Demo/样式 --base V样式 --state 已完成 --note "样式就绪" --file theme.css=./css/theme.css
+python3 -B scripts/ledger.py --source A 查看 Demo
+python3 -B scripts/ledger.py --source A 整合 Demo --out ./预览-01
+```
 
-先告诉智能体项目要解决的问题、交付成果和完成标准。智能体将完整说明保存在初版 M。每次记账先复核说明；本轮形成新的项目范围或验收条件时，更新说明和进展可以在一次写入中完成。同一段说明可跨对话、跨设备接续。只需说“查看账单”，首页将显示全部当前说明版本。
+成功后打开 `预览-01/product/index.html`。同级的 `MANIFEST.json` 记录目标文件、节点、版本、摘要与检查结果。默认新建输出目录，不覆盖旧成品。可单独整合任意下级，子树以外的依赖需另行授权并登记。
 
-从 1.0 升级无需重建或替换账本。查看旧版本会如实显示说明缺失；用 `建立账单 --brief "补录的完整项目说明"` 追加首份说明。后续修订用 `--brief "修订后全文" --brief-base 实际读过的M或V编号`。并行修订合并时重复 --brief-base 引用各来源。项目各执行端应使用 1.1 以执行必填及复核校验。
+## 目录、进度与按需读取
+
+- 本机注册表在 `~/.ledger/registry.json`。可用 `LEDGER_HOME` 或 `--home 目录` 切换。受限工作区可选可写的项目目录作为 --home，后续沿用同一位置。默认账本为当前路径下的 `标签.ledger`，首次可用 `--root 新目录` 指定。每个账本的 `INDEX.json` 记录永久项目号、本副本根路径和数据库位置。
+- 根节点和下级采用相同目录结构，SQLite 的 nodes 和 items 保存节点及定位信息，chats 记录各对话最后一次报告，events 追加历史，blobs 按内容摘要保存字节。每次更新在一个事务中完成。只在本机可靠文件系统上并发使用，同步盘不要直接共享运行中的数据库。
+- `接入 路径` 返回目标、最近三条对话状态、最多八个直接子节点和八个条目名，不加载正文。more 为真可定向查看。首次接入子节点的对话成为该节点负责人，后续接入可并行工作。根负责人可以管理整个子树。
+- `查看 路径 --items` 每页 50 条，`--offset 50` 翻页。正文用 `--detail 名称`，每页 2,000 字符。取回文件用 `--file 名称 --save-as 新文件`。历史用 `--history` 或 `--version V编号`。增量用 `--since 上次游标`，按返回 cursor 继续，more 表示还有下一页。游标只在当前副本有效。进度是最后实际写入的状态，不能据此判断会话在线。
+- 修改目标用 `接入 路径 --base V编号 --goal 新说明`，仅节点或上级负责人可执行。目标、正文、文件的写入都需匹配节点的当前 base。独立的状态更新不会令其他对话的内容基线失效。状态和内容一起写时整笔提交或整笔回滚。
+- 详细资料与可交付文件分开登记。整合只选当前文件，重复目标路径内容相同时去重，不同时列出来源，经用户决定后用 `--pick 相对路径=V编号`。选择只作用于本次整合。入口优先采用显式 --entry、节点约定、index.html 或唯一文件。建立时可重复 --require 声明必需文件。
+- 工具会检查入口非空、目标路径、必需成果以及常见 HTML 和 CSS 本地引用。动态依赖、编译、外部运行时及业务验收交由项目现有工具验证。脚本本身不执行归档中的代码。不能把文件齐全等同于应用已运行。
+
+## 本机与异地交接
+
+```sh
+python3 -B scripts/ledger.py --source A 迁移 Demo
+python3 -B scripts/ledger.py --source D 接入 Demo H交接编号
+python3 -B scripts/ledger.py --source D 迁移 Demo/页面 --remote 页面.zip
+python3 -B scripts/ledger.py --home ./另一台设备 --source E 接入 页面.zip
+```
+
+- **本机**采用同一本账本。用返回的实际 H 编号接入，接管瞬间继承最新状态。重新签发使旧码失效。多人同时接管只有一个成功。仅移交目标节点负责人，其他协作者和下级记录保留。普通接入不会撤销负责人的身份。
+- **原会话无法打开**且用户明确要求迁移至当前新会话时，先用 `查看 路径` 读取对应节点 epoch，再在尚未接入该项目的新会话运行 `迁移 路径 --recover 代次 --authorization 用户本次原话`。可接续已提交内容，未保存的聊天不在账本中。
+- **异地**用 ZIP 携带 INDEX.json、HANDOFF.json、records.json、blobs、清单和接入提示。指定子节点时只导出其当前目录及历史、子孙节点和关联成果，不带祖先与兄弟的单独记录，指向范围外的反查许可不转移。节点自身已保存的正文或成果可能含其他项目资料，交付前须核对。包为明文，展开上限 256 MiB。
+- 另一端接入到全新目录，保留原项目号和节点路径。导出不会撤销源设备的负责人，两个副本之后独立演进。应约定切换时点，核对导出后的新增工作。候选版不提供两份 2.0 副本自动合并或跨机在线锁。
+- **反查**按 [技能入口](SKILL.md) 的申请流程执行。批注仅对申请会话和该条目版本有效，正文修订后重新申请。新会话由用户指定入口。应用层约束依赖稳定的会话标识和真实用户授权，拥有原始目录读取权限的进程仍能直接读取文件。需要物理隔离时只交付已核对的子树包。
+
+## 从旧版接入
+
+```sh
+python3 -B scripts/ledger.py --source A --root ./新账本 接入 SPI --legacy ./旧账本
+python3 -B scripts/ledger.py --source A 查看 SPI --archive ledger.json --save-as ./旧账本原始备份.json
+```
+
+转换会校验旧数据，保留原 P 编号、旧版原始 ledger.json、说明、任务和分歧，按旧对话的各个当前头建立待归类节点。原文证据目录 evidence/ 不参与成品整合。旧版完整历史可从归档取回。旧版的文件和上下文可能已跨对话继承，导出前先核对。旧格式没有授权树，不从引用推断父子关系。
+
+继续原样操作 1.x 时使用[兼容说明](references/legacy.md)及[旧格式](references/format.md)。1.x 的整包同步、正式快照、HTML 总览和历史恢复保留旧版操作语义。两种格式使用独立目录。

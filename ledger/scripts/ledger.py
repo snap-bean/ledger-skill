@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""项目账单 1.0。六个面向用户的入口，数据提交采用文件锁和原子替换。"""
+"""项目账单。树状账本使用五个入口，保留 1.x 命令用于旧账本。"""
 import argparse
 import base64
 import copy
@@ -872,6 +872,14 @@ def run(a):
 
 
 if __name__=="__main__":
+    # 未带“账单”后缀的新命令走树状账本。兼容入口保留原始参数与输出。
+    args = sys.argv[1:]
+    while args and args[0].split("=", 1)[0] in ("--root", "--agent", "--source", "--home"):
+        args = args[1 if "=" in args[0] else 2:]
+    if not args or args[0] not in ("建立账单","接入账单","刷新账单","查看账单","同步账单","恢复账单"):
+        import tree
+        tree.execute()
+        sys.exit(0)
     try:
         print(encoded(run(parser().parse_args())).decode(),end="")
     except (ValueError, KeyError, TypeError, AttributeError, OSError, zipfile.BadZipFile, RuntimeError) as exc:
