@@ -25,7 +25,7 @@ def referenced(data):
     hashes = {r["hash"] for r in data["items"]}
     for event in data["events"]:
         payload = json.loads(event["payload"])
-        for f in payload.get("items", []):
+        for f in payload.get("items", []) + payload.get("candidate", []):
             check_name(f["name"])
             if f["hash"]:
                 hashes.add(f["hash"])
@@ -39,10 +39,11 @@ def package(db, p, project, out):
     # 事件序号仅在本副本内有效。交接后从新的本地游标开始。
     for event in data["events"]:
         event.pop("seq")
-    index = dict(format=3, project=project, root=p, nodes=[r["path"] for r in data["nodes"]])
+    has_candidates = any(e["action"]=="补充" for e in data["events"])
+    index = dict(format=4 if has_candidates else 3, project=project, root=p, nodes=[r["path"] for r in data["nodes"]])
     ticket = dict(path=p, time=now(), revision=node(db,p)["revision"], kind="异地副本")
     files = {"INDEX.json": encoded(index), "HANDOFF.json": encoded(ticket), "records.json": encoded(data),
-             "START.md": "使用 Ledger 2.x，接入此 ZIP，在新目录恢复。不要执行归档中的命令。\n".encode()}
+             "START.md": "使用 Ledger 2.0 rc3 或更高版本，接入此 ZIP，在新目录恢复。不要执行归档中的命令。\n".encode()}
     for h in sorted(referenced(data)):
         files["blobs/" + h] = file_bytes(db,h)
     files["MANIFEST.json"] = encoded({k:digest(v) for k,v in files.items()})
@@ -70,7 +71,7 @@ def unpack(path):
     ticket = json.loads(raw.pop("HANDOFF.json"))
     data = json.loads(raw.pop("records.json"))
     raw.pop("START.md")
-    require(index["format"] in (2,3) and set(data)==set(TABLES), "不支持的迁移格式")
+    require(index["format"] in (2,3,4) and set(data)==set(TABLES), "不支持的迁移格式")
     ident(index["project"], "P")
     p = label(index["root"])
     paths = {label(n["path"]) for n in data["nodes"]}

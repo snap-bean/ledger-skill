@@ -98,20 +98,23 @@ def join(db, path, chat):
         db.execute("INSERT INTO chats VALUES(?,?,?,?,?,?,?,0)", (path, chat, STATES[0], "", "", "", now()))
         if n["owner"] is None:
             db.execute("UPDATE nodes SET owner=? WHERE path=?", (chat, path))
-        log(db, path, chat, "接入", {})
+        log(db, path, chat, "接入", dict(generation=n["epoch"]))
 
 
 def access(db, path, chat, manage=False, opening=False):
     bindings = rows(db, "SELECT path,retired FROM chats WHERE chat=?", (chat,))
-    require(not any(b["retired"] and inside(path,b["path"]) for b in bindings),
-            "本对话已移交该节点，请通过新的交接记录接管")
     if not bindings and opening:
         return
-    require(any(not b["retired"] and inside(path, b["path"]) for b in bindings),
-            "当前对话只可访问已接入的子树。上查须指定条目并获得用户批注")
+    # 只移交指定节点。独立登记的下级角色继续有效。
+    scope = max((b for b in bindings if inside(path,b["path"])),key=lambda b:len(b["path"]),default=None)
+    require(scope, "当前对话只可访问已接入的子树。上查须指定条目并获得用户批注")
+    require(scope["retired"]!=2,"本对话已停用，需由负责人恢复")
+    require(not scope["retired"],"本对话为补充角色，可用 --supplement 提交候选")
     if manage:
         owned = rows(db, "SELECT path FROM nodes WHERE owner=?", (chat,))
-        require(any(inside(path, b["path"]) for b in owned), "此操作需要该节点或上级负责人")
+        require(any(inside(path,b["path"]) and not any(
+                    r["retired"] and inside(r["path"],b["path"]) and inside(path,r["path"]) for r in bindings)
+                    for b in owned), "此操作需要该节点或上级负责人")
 
 
 def change(db, a, chat):
@@ -175,7 +178,7 @@ def card(db, p, chat):
                       WHERE path=? AND retired=0 ORDER BY (state='已接入' AND note='' AND todo='' AND blocker=''),
                       updated DESC LIMIT 4""", (p,))
     last = one(db, """SELECT version,action,time,payload FROM events WHERE path=?
-               AND action IN ('阶段','进展','回退完成','回退','恢复节点','接入旧版') ORDER BY seq DESC LIMIT 1""", p)
+               AND action IN ('阶段','进展','回退完成','回退','恢复节点','接入旧版','采用') ORDER BY seq DESC LIMIT 1""", p)
     if last:
         body = json.loads(last.pop("payload"))
         if body.get("stage"):
@@ -186,7 +189,8 @@ def card(db, p, chat):
             last["item_count"] = len(body["items"])
     directory = rows(db, "SELECT kind,name FROM items WHERE path=? ORDER BY kind,name LIMIT 9", (p,))
     children = rows(db, """SELECT path FROM live_nodes WHERE substr(path,1,length(?)+1)=?||'/'
-                     AND instr(substr(path,length(?)+2),'/')=0 ORDER BY path LIMIT 9""", (p,p,p))
+                     AND instr(substr(path,length(?)+2),'/')=0
+                     AND path NOT IN (SELECT path FROM chats WHERE state='待归类') ORDER BY path LIMIT 9""", (p,p,p))
     return dict(path=p, goal=n["goal"], version=latest(db,p), chat=chat, owner=n["owner"] == chat, base=n["revision"],
                 last=last, recent=recent[:3], items=directory[:8], children=[r["path"] for r in children[:8]],
                 more=len(directory)>8 or len(children)>8 or len(recent)>3, cursor=cursor(db))
@@ -228,6 +232,13 @@ def approve(db, a, chat):
 
 def view(db, a, chat):
     p = a.path
+    from conversations import listing, candidates, profile, jobs
+    if a.threads:
+        return listing(db,p)
+    if a.titles:
+        return jobs(db,p,chat)
+    if a.candidates:
+        return dict(path=p,candidates=candidates(db,p))
     if a.grant:
         r = one(db, "SELECT * FROM requests WHERE id=? AND path=? AND chat=?", a.grant, p, chat)
         require(r and r["answer"], "尚未获批或申请属于其他会话")
@@ -253,7 +264,7 @@ def view(db, a, chat):
                       " AND seq>? ORDER BY seq "+order+" LIMIT 101 OFFSET ?", (*params,start,a.offset))
         for e in events:
             body = json.loads(e.pop("payload"))
-            for k in ("changes","stage","target","undo","affected","goal"):
+            for k in ("changes","stage","target","undo","affected","goal","role","topic","proposal","previous","epoch"):
                 if body.get(k):
                     e[k] = body[k]
             if body.get("items"):
@@ -267,7 +278,13 @@ def view(db, a, chat):
     nodes = rows(db, "SELECT path,goal,owner,epoch,revision FROM live_nodes WHERE " + SCOPE + " ORDER BY path", (p,p,p))
     chats = rows(db, "SELECT * FROM chats WHERE path IN (SELECT path FROM live_nodes) AND " + SCOPE + " AND retired=0 ORDER BY path,updated", (p,p,p))
     requests = rows(db, "SELECT * FROM requests WHERE path IN (SELECT path FROM live_nodes) AND " + SCOPE + " AND answer IS NULL", (p,p,p))
-    return dict(path=p, node=n["node"], nodes=nodes, chats=chats, pending=requests, cursor=cursor(db))
+    archived = {r["path"] for r in chats if r["state"]=="待归类"}
+    chats = [r for r in chats if r["path"] not in archived]
+    for r in chats:
+        info = profile(db,r["path"],r["chat"])
+        r.update(role=info["role"],title=info["title"])
+    return dict(path=p, node=n["node"], nodes=[r for r in nodes if r["path"] not in archived],
+                chats=chats, pending=requests, candidate_count=len(candidates(db,p)),cursor=cursor(db))
 
 
 def migrate(db, p):
@@ -286,6 +303,8 @@ def transfer(db, p, chat, code=None):
         require(ticket and ticket["epoch"] == n["epoch"] and ticket["owner"] == n["owner"],
                 "交接记录无效、已失效或已接管")
         require(n["owner"] != chat, "请在新对话中接管")
+    require(not one(db,"SELECT 1 FROM chats WHERE path=? AND chat=? AND retired=2",p,chat),
+            "该对话已停用，需先由负责人恢复")
     previous = one(db, "SELECT * FROM chats WHERE path=? AND chat=?", p, n["owner"])
     db.execute("UPDATE chats SET retired=1 WHERE path=? AND chat=?", (p, n["owner"]))
     db.execute("DELETE FROM tickets WHERE path=?", (p,))
@@ -310,6 +329,8 @@ def cli():
     for verb in VERBS:
         c = sub.add_parser(verb)
         c.add_argument("path", nargs="?" if verb=="查看" else None, help="项目/模块/子模块")
+        if verb in ("建立","接入"):
+            c.add_argument("--topic", help="对话任务短名")
         if verb=="建立":
             c.add_argument("--goal", required=True)
             c.add_argument("--entry")
@@ -319,6 +340,14 @@ def cli():
             mode = c.add_mutually_exclusive_group()
             mode.add_argument("--stage", help="给本节点及其当前子树命名一个阶段")
             mode.add_argument("--rollback", help="回退到本节点阶段名或历史版本")
+            mode.add_argument("--accept",help="采用补充成果版本")
+            mode.add_argument("--reject",help="退回补充成果版本")
+            mode.add_argument("--supplement",action="store_true",help="以补充对话提交候选")
+            mode.add_argument("--confirm-title",help="回填宿主已核实的标题")
+            c.add_argument("--original-title",help="同步前的宿主标题")
+            c.add_argument("--target",help="已登记的对话编号")
+            c.add_argument("--role",choices=("协","补","停"))
+            c.add_argument("--auto-title",choices=("on","off"))
             c.add_argument("--expect", help="查看 --at 返回的预览标识")
             c.add_argument("--legacy", type=Path, help="从旧账本目录读取并建立独立的树状副本")
             c.add_argument("--state", choices=STATES)
@@ -332,10 +361,11 @@ def cli():
             for name in ("detail","version","grant"):
                 modes.add_argument("--"+name)
             modes.add_argument("--since",type=int)
+            c.add_argument("--proposal",help="按候选版本查看 --detail 或取回 --file")
             modes.add_argument("--file")
             modes.add_argument("--archive")
             c.add_argument("--save-as", type=Path)
-            for name in ("items","history","stages"):
+            for name in ("items","history","stages","threads","titles","candidates"):
                 modes.add_argument("--"+name, action="store_true")
             c.add_argument("--offset",type=int,default=0)
         elif verb=="迁移":
@@ -381,7 +411,10 @@ def initialize(root, path, a, chat, imported, legacy):
             else:
                 add_node(db,path,a.goal,chat,chat,a.entry or "",a.require)
                 join(db,path,chat)
-            result = card(db,path,chat)
+            from conversations import enrich, edit
+            if a.topic is not None:
+                edit(db,path,chat,a)
+            result = enrich(db,path,chat,a.source,card(db,path,chat))
             root_id = node(db,path)["node"]
             db.execute("CREATE TABLE identity(project TEXT, root TEXT, node TEXT)")
             db.execute("INSERT INTO identity VALUES(?,?,?)", (project,path,root_id))
@@ -397,20 +430,61 @@ def registry(home):
 
 def dispatch(db, a, chat, project, root):
     from project_io import package, integrate
+    from conversations import bind, confirm, decide, edit, enrich, legacy_path, propose, review
     p = a.path
     if a.verb=="建立":
+        require(a.topic is None,"建立子节点不会接入对话，请在接入时指定主题")
         parent = p.rpartition("/")[0]
         require(parent, "项目已经存在，请用接入")
         access(db,parent,chat,manage=True)
         node(db,parent)
+        require(not legacy_path(db,parent),"历史资料下面不能建立工作节点")
         require(not one(db,"SELECT 1 FROM nodes WHERE path=?",p), "节点已存在或已封存，请接入或从上级恢复")
         add_node(db,p,a.goal,chat,None,a.entry or "",a.require)
         return dict(path=p, node=node(db,p)["node"], prompt="接入 "+p)
+    if a.verb!="查看" and not getattr(a,"confirm_title",None):
+        require(not legacy_path(db,p),"这是旧版历史资料，请选定实际工作节点")
     if a.verb=="接入":
         from history import stage, rollback
+        progress = any(x is not None for x in (a.state,a.note,a.todo,a.blocker,a.goal)) or any(
+            (a.file,a.detail,a.drop,a.request,a.approve))
+        editing = bool(a.role or a.auto_title or a.topic is not None)
+        prior = one(db,"SELECT * FROM chats WHERE path=? AND chat=?",p,chat)
         require(not a.expect or a.rollback, "--expect 只配合 --rollback")
+        require(a.original_title is None or a.confirm_title,"原始标题只用于回执")
+        require(not a.target or editing or a.confirm_title,"请指定角色或标题操作")
+        if a.confirm_title is not None:
+            require(not (editing or progress or a.ticket or a.base),"回执需独立记录")
+            return confirm(db,p,chat,a.target or chat,a.confirm_title,a.original_title)
+        if a.accept is not None or a.reject is not None:
+            require(not (editing or progress or a.ticket),"请单独处理一个候选")
+            return decide(db,p,chat,a)
+        if a.supplement:
+            require(not (a.ticket or a.target or a.role or a.auto_title or a.goal is not None),
+                    "补充对话不能接管或调整角色")
+            if prior:
+                require(prior["retired"]==1,"仅补充对话可用，停用的对话须先恢复")
+            else:
+                access(db,p,chat,opening=True)
+                n = node(db,p)
+                require(n["owner"],"请先由主力接入工作节点")
+                db.execute("INSERT INTO chats VALUES(?,?,?,?,?,?,?,1)",(p,chat,STATES[0],"","","",now()))
+                log(db,p,chat,"接入",dict(generation=n["epoch"],role="补"))
+            if a.topic is not None:
+                edit(db,p,chat,a)
+            result = propose(db,p,chat,a)
+            return enrich(db,p,chat,a.source,dict(card(db,p,chat),**result))
+        if a.role or a.target or a.auto_title:
+            require(not (a.ticket or progress or a.base or a.stage is not None or a.rollback is not None),
+                    "请单独维护对话")
+            if prior:
+                bind(db,p,chat,a.source)
+            return edit(db,p,chat,a)
+        require(not (editing and (a.stage is not None or a.rollback is not None or a.request or a.approve)),
+                "请将命名与阶段、申请或批注分开")
+        previous = None
         if a.rollback is not None or a.stage is not None:
-            require(not any((a.note,a.state,a.todo,a.blocker,a.goal,a.file,a.drop,a.detail,a.request,a.approve,a.ticket,a.base)),
+            require(not (progress or a.ticket or a.base),
                     "请分开执行阶段操作和普通进展")
             access(db,p,chat)
             node(db,p)
@@ -418,9 +492,9 @@ def dispatch(db, a, chat, project, root):
                 return dict(path=p,stage=a.stage.strip(),version=stage(db,p,chat,a.stage))
             return rollback(db,p,chat,a.rollback,a.expect,a.authorization)
         if a.ticket:
-            node(db,p)
-            require(not any((a.note,a.state,a.todo,a.blocker,a.goal,a.file,a.drop,a.detail,a.request,a.approve)),
+            require(not progress,
                     "请先接管，核对当前目录后再提交进展")
+            previous = node(db,p)["owner"]
             transfer(db,p,chat,a.ticket)
         else:
             access(db,p,chat,opening=True)
@@ -429,9 +503,12 @@ def dispatch(db, a, chat, project, root):
             require(not (a.request and a.approve), "申请和批注需分别记录")
             require(not any((a.file,a.drop,a.detail,a.goal,a.state,a.note,a.todo,a.blocker,a.ticket)),
                     "请将反查申请或批注与进展分开保存")
-            return ask(db,a,chat) if a.request else approve(db,a,chat)
+            result = ask(db,a,chat) if a.request else approve(db,a,chat)
+            return enrich(db,p,chat,a.source,result)
+        if a.topic is not None:
+            edit(db,p,chat,a)
         change(db,a,chat)
-        return card(db,p,chat)
+        return enrich(db,p,chat,a.source,card(db,p,chat),[previous])
     if a.verb=="迁移" and a.recover is not None:
         require(a.authorization and a.authorization.strip(), "需要用户本次明确指定迁移至本会话")
         require(not one(db,"SELECT 1 FROM chats WHERE chat=?",chat), "应急接管仅供尚未接入此项目的新会话使用")
@@ -439,14 +516,23 @@ def dispatch(db, a, chat, project, root):
         require(n["owner"] and n["epoch"]==a.recover, "负责人已变化或尚未指定，先查看节点")
         transfer(db,p,chat)
         log(db,p,chat,"应急移交",dict(authorization=short(a.authorization,500)))
-        return card(db,p,chat)
-    access(db,p,chat,manage=a.verb=="迁移",opening=a.verb=="查看")
+        return enrich(db,p,chat,a.source,card(db,p,chat),[n["owner"]])
+    if a.verb!="查看" or not one(db,"SELECT 1 FROM chats WHERE path=? AND chat=? AND retired!=0",p,chat):
+        access(db,p,chat,manage=a.verb=="迁移",opening=a.verb=="查看")
     node(db,p)
     if a.verb=="查看":
         require(a.offset>=0 and (a.since is None or 0<=a.since<=cursor(db)), "分页位置或游标无效")
         historic = None
+        if a.proposal is not None:
+            require(not a.at and (a.detail or a.file),"请指出要审核的候选正文或文件")
+            historic = review(db,p,a.proposal,a.detail or a.file,"detail" if a.detail else "file")
+            if a.detail:
+                from project_io import file_bytes
+                text = file_bytes(db,historic["hash"]).decode("utf-8")
+                return dict(path=p,name=a.detail,proposal=a.proposal,text=text[a.offset:a.offset+2000],
+                            more=len(text)>a.offset+2000)
         if a.at:
-            require(not (a.grant or a.version or a.stages or a.history or a.items or a.since is not None),
+            require(not (a.threads or a.titles or a.candidates or a.grant or a.version or a.stages or a.history or a.items or a.since is not None),
                     "历史定位只可搭配正文或取回文件")
             if a.file or a.archive or a.detail:
                 from history import replay
@@ -493,7 +579,8 @@ def main():
     chat = "C"+digest(a.source.encode())[:32]
     imported = legacy = None
     if a.verb=="接入" and (a.legacy or (a.path.lower().endswith(".zip") and Path(a.path).is_file())):
-        require(not any((a.ticket,a.note,a.state,a.todo,a.blocker,a.goal,a.file,a.drop,a.detail,a.request,a.approve,a.stage,a.rollback,a.expect)),
+        require(not any((a.ticket,a.note,a.state,a.todo,a.blocker,a.goal,a.file,a.drop,a.detail,a.request,a.approve,a.stage,a.rollback,
+                         a.expect,a.role,a.target,a.auto_title,a.confirm_title,a.original_title,a.accept,a.reject,a.supplement)),
                 "导入迁移包与进展请分开执行")
         if a.legacy:
             from legacy_import import read_old

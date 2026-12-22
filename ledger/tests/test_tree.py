@@ -184,7 +184,11 @@ class TreeTest(unittest.TestCase):
         before = {p:p.read_bytes() for p in old.rglob("*") if p.is_file()}
         converted = self.cmd("new","接入","旧项目","--legacy",old)
         self.assertEqual(converted["project"],project)
-        self.assertIn("旧项目/"+old_chat,converted["children"])
+        self.assertNotIn("旧项目/"+old_chat,converted["children"])
+        self.assertEqual(len(self.cmd("new","查看","旧项目")["nodes"]),1)
+        archive = self.cmd("new","查看","旧项目","--threads")["history"][0]
+        self.assertEqual((archive["chat"],archive["role"],archive["generation"]),(old_chat,"补",0))
+        self.cmd("new","接入","旧项目/"+old_chat,ok=False)
         self.assertEqual({p:p.read_bytes() for p in old.rglob("*") if p.is_file()},before)
         saved = self.tmp/"saved.json"
         self.cmd("new","查看","旧项目","--archive","ledger.json","--save-as",saved)
