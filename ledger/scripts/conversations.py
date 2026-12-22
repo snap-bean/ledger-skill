@@ -12,6 +12,15 @@ def thread_id(source):
     return match.group(1) if match else None
 
 
+def archive_binding(db,source):
+    """只信任本机核实过的宿主绑定。旧版对话编号不一定由当前标识派生。"""
+    tid = thread_id(source)
+    if not tid or not one(db,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_titles'"):
+        return None
+    return one(db,"""SELECT t.* FROM local_titles t JOIN chats c USING(path,chat)
+                    WHERE t.thread_id=? AND c.state='待归类' ORDER BY t.manual,t.path LIMIT 1""",tid)
+
+
 def bind(db, path, chat, source, *, legacy=False):
     tid = thread_id(source)
     if not tid:
@@ -22,9 +31,18 @@ def bind(db, path, chat, source, *, legacy=False):
         alias TEXT NOT NULL DEFAULT '', PRIMARY KEY(path,chat),
         FOREIGN KEY(path,chat) REFERENCES chats(path,chat))""")
     # 一个宿主侧栏只有一个标题。已有绑定时不让另一节点在进度更新时覆盖它。
-    bound = one(db,"SELECT 1 FROM local_titles WHERE thread_id=? AND manual=0",tid)
-    db.execute("INSERT OR IGNORE INTO local_titles(path,chat,thread_id,manual) VALUES(?,?,?,?)",
-               (path,chat,tid,int(bool(bound))))
+    archive = None if legacy else archive_binding(db,source)
+    if archive and not local(db,path,chat):
+        # 用户已选定实际模块，沿用原来的手动标题保护或把同步位置转到该模块。
+        db.execute("UPDATE local_titles SET manual=1 WHERE path=? AND chat=?",
+                   (archive["path"],archive["chat"]))
+        db.execute("""INSERT INTO local_titles(path,chat,thread_id,original,applied,manual,alias)
+                      VALUES(?,?,?,?,?,?,?)""",(path,chat,tid,archive["original"],archive["applied"],
+                                             archive["manual"],archive["alias"]))
+    else:
+        bound = one(db,"SELECT 1 FROM local_titles WHERE thread_id=? AND manual=0",tid)
+        db.execute("INSERT OR IGNORE INTO local_titles(path,chat,thread_id,manual) VALUES(?,?,?,?)",
+                   (path,chat,tid,int(bool(bound))))
     require(local(db,path,chat)["thread_id"]==tid, "宿主对话与已登记记录不同")
 
 

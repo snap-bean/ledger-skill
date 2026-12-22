@@ -102,7 +102,7 @@ def join(db, path, chat):
 
 
 def access(db, path, chat, manage=False, opening=False):
-    bindings = rows(db, "SELECT path,retired FROM chats WHERE chat=?", (chat,))
+    bindings = rows(db, "SELECT path,retired FROM chats WHERE chat=? AND state!='待归类'", (chat,))
     if not bindings and opening:
         return
     # 只移交指定节点。独立登记的下级角色继续有效。
@@ -430,7 +430,7 @@ def registry(home):
 
 def dispatch(db, a, chat, project, root):
     from project_io import package, integrate
-    from conversations import bind, confirm, decide, edit, enrich, legacy_path, propose, review
+    from conversations import archive_binding, bind, confirm, decide, edit, enrich, legacy_path, propose, review
     p = a.path
     if a.verb=="建立":
         require(a.topic is None,"建立子节点不会接入对话，请在接入时指定主题")
@@ -459,6 +459,10 @@ def dispatch(db, a, chat, project, root):
         if a.accept is not None or a.reject is not None:
             require(not (editing or progress or a.ticket),"请单独处理一个候选")
             return decide(db,p,chat,a)
+        historical = not a.ticket and archive_binding(db,a.source)
+        if historical and not (a.role or a.target or a.auto_title) and (not prior or prior["retired"]==1):
+            require(a.stage is None and a.rollback is None,"历史补充对话不能更改阶段")
+            a.supplement = True
         if a.supplement:
             require(not (a.ticket or a.target or a.role or a.auto_title or a.goal is not None),
                     "补充对话不能接管或调整角色")
@@ -467,7 +471,7 @@ def dispatch(db, a, chat, project, root):
             else:
                 access(db,p,chat,opening=True)
                 n = node(db,p)
-                require(n["owner"],"请先由主力接入工作节点")
+                require(n["owner"] or historical,"请先由主力接入工作节点")
                 db.execute("INSERT INTO chats VALUES(?,?,?,?,?,?,?,1)",(p,chat,STATES[0],"","","",now()))
                 log(db,p,chat,"接入",dict(generation=n["epoch"],role="补"))
             if a.topic is not None:
@@ -511,7 +515,8 @@ def dispatch(db, a, chat, project, root):
         return enrich(db,p,chat,a.source,card(db,p,chat),[previous])
     if a.verb=="迁移" and a.recover is not None:
         require(a.authorization and a.authorization.strip(), "需要用户本次明确指定迁移至本会话")
-        require(not one(db,"SELECT 1 FROM chats WHERE chat=?",chat), "应急接管仅供尚未接入此项目的新会话使用")
+        require(not archive_binding(db,a.source) and not one(db,"SELECT 1 FROM chats WHERE chat=?",chat),
+                "应急接管仅供尚未接入此项目的新会话使用")
         n = node(db,p)
         require(n["owner"] and n["epoch"]==a.recover, "负责人已变化或尚未指定，先查看节点")
         transfer(db,p,chat)

@@ -146,3 +146,34 @@ class ConversationTest(unittest.TestCase):
         self.assertTrue(self.cmd(A,"接入",P,"--note","子模块继续")["owner"])
         self.assertIn("handoff",self.cmd(A,"迁移",P))
         self.cmd(A,"接入","SPI/RTL","--supplement","--state","阻塞",ok=False)
+
+    def test_verified_historical_id_reopens_as_supplement_only(self):
+        import sqlite3
+        # 模拟本机已核实的旧版映射，不把原宿主定位写入项目事件。
+        self.cmd(A,"接入","SPI/RTL")
+        db = sqlite3.connect(self.tmp/"local/SPI.ledger/ledger.sqlite3")
+        self.addCleanup(db.close)
+        old = "C"+"a"*32
+        path = "SPI/"+old
+        with db:
+            db.execute("INSERT INTO nodes VALUES(?,?,?,NULL,1,NULL,'','[]')",(path,"N"+"a"*32,"历史资料"))
+            db.execute("INSERT INTO chats VALUES(?,?,'待归类','','','','',0)",(path,old))
+            db.execute("INSERT INTO events(version,path,chat,time,action,payload) VALUES(?,?,?,'','接入旧版','{}')",
+                       ("V"+"a"*32,path,old))
+            db.execute("INSERT INTO local_titles VALUES(?,?,?,?,?,0,?)",(path,old,B,"原名","旧标题","文档"))
+        self.cmd(B,"迁移","SPI","--recover","1","--authorization","尝试应急接管",ok=False)
+        card = self.cmd(B,"接入",P)
+        self.assertEqual(card["role"],"补")
+        self.assertFalse(card["owner"])
+        self.assertEqual(card["rename"][0]["lastApplied"],"旧标题")
+        self.assertEqual(card["title"],"【L3·补·01】SPI/RTL/RX｜文档")
+        self.cmd(B,"接入",P,"--stage","越权",ok=False)
+        self.cmd(B,"接入",P,"--goal","新目标","--base",card["base"],ok=False)
+        self.assertTrue(self.cmd(C,"接入",P)["owner"])
+        answer = self.cmd(B,"接入",P,"--note","待确认","--base",card["base"])
+        self.assertTrue(answer["submitted"])
+        self.assertEqual(self.cmd(C,"查看",P)["candidate_count"],1)
+        self.assertEqual(self.cmd(C,"查看",P)["node"],self.cmd(B,"查看",P)["node"])
+        self.cmd(B,"查看","SPI",ok=False)
+        self.cmd(C,"接入",P,"--target",card["chat"],"--role","协","--authorization","恢复正式协作")
+        self.assertEqual(self.cmd(B,"接入",P)["role"],"协")
